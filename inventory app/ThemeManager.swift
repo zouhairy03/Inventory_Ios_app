@@ -2,6 +2,13 @@
 //  ThemeManager.swift
 //  inventory app
 //
+//  Created by Zouhair Youssef on 2/6/2026.
+//
+
+//
+//  ThemeManager.swift
+//  inventory app
+//
 //  Preset themes: each bundles an accent color pair (for the brand gradient)
 //  and a preferred color scheme (light / dark / follow system). Persisted and
 //  applied app-wide via `.tint` and `.preferredColorScheme`.

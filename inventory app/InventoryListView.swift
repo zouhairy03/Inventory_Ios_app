@@ -21,6 +21,7 @@ struct ScanAddCode: Identifiable {
 
 struct InventoryListView: View {
     @Environment(InventoryStore.self) private var store
+    @Environment(AppRouter.self) private var router
 
     @State private var search = ""
     @State private var selectedCategory: ItemCategory? = nil
@@ -81,7 +82,7 @@ struct InventoryListView: View {
                                 Button(role: .destructive) {
                                     withAnimation { store.delete(item) }
                                     Haptics.tap()
-                                } label: { Label("Delete", systemImage: "trash") }
+                                } label: { Label("inv.delete".loc, systemImage: "trash") }
                             }
                         }
                     }
@@ -92,7 +93,7 @@ struct InventoryListView: View {
                 }
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("Inventory")
+            .navigationTitle("inv.title".loc)
             .searchable(text: $search, prompt: "Search name or SKU")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -109,7 +110,7 @@ struct InventoryListView: View {
                         Button {
                             showStockTake = true; Haptics.tap()
                         } label: {
-                            Label("Stock Take / Audit", systemImage: "checklist")
+                            Label("inv.stockTake".loc, systemImage: "checklist")
                         }
                         Button {
                             printLabels()
@@ -127,6 +128,12 @@ struct InventoryListView: View {
             }
             .sheet(isPresented: $showingAdd) {
                 AddEditItemView()
+            }
+            .onChange(of: router.goAddFirstProduct) { _, want in
+                if want {
+                    showingAdd = true
+                    router.goAddFirstProduct = false
+                }
             }
             .sheet(isPresented: $showScanner, onDismiss: resolveScan) {
                 ScannerScreen { code in scannedCode = code }
@@ -223,7 +230,7 @@ struct InventoryListView: View {
                 Button {
                     showingAdd = true
                 } label: {
-                    Label("Add Product", systemImage: "plus")
+                    Label("inv.addProduct".loc, systemImage: "plus")
                         .font(.subheadline.weight(.semibold))
                         .padding(.horizontal, 18).padding(.vertical, 12)
                         .background(Theme.brand, in: Capsule())
@@ -238,5 +245,7 @@ struct InventoryListView: View {
 }
 
 #Preview {
-    InventoryListView().environment(InventoryStore())
+    InventoryListView()
+        .environment(InventoryStore())
+        .environment(AppRouter())
 }

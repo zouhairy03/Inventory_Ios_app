@@ -96,6 +96,8 @@ enum Loc {
     static func t(_ key: String) -> String { shared.string(key) }
     static var currency: String { shared.currencyLabel }
     static var isRTL: Bool { shared.language.isRTL }
+    /// The Locale matching the app's chosen language, for date/number formatting.
+    static var locale: Locale { shared.language.locale }
 }
 
 // MARK: - Convenience

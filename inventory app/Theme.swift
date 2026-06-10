@@ -46,6 +46,17 @@ extension Double {
         let number = f.string(from: NSNumber(value: self)) ?? "0"
         return "\(number) \(Loc.currency)"
     }
+
+    /// Number only (no currency label), decimals shown only when present.
+    /// e.g. 13.5 -> "13.5", 15 -> "15". Use where the unit/currency is shown separately.
+    var asNumber: String {
+        if self == self.rounded() { return String(Int(self)) }
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.maximumFractionDigits = 2
+        f.minimumFractionDigits = 0
+        return f.string(from: NSNumber(value: self)) ?? String(self)
+    }
 }
 
 // MARK: - Card modifier
@@ -99,7 +110,7 @@ struct CategoryBadge: View {
             Image(systemName: category.icon)
                 .font(.caption2.weight(.bold))
             if !compact {
-                Text(category.rawValue).font(.caption.weight(.semibold))
+                Text(category.nameKey.loc).font(.caption.weight(.semibold))
             }
         }
         .foregroundStyle(category.color)
@@ -146,5 +157,32 @@ enum Haptics {
         #if canImport(UIKit)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         #endif
+    }
+}
+
+// MARK: - Product thumbnail (photo when available, else category icon)
+
+/// Shows a product's photo if it has one; otherwise a tinted category icon.
+/// Used in lists, dashboard rows, and insights so every product is recognizable.
+struct ProductThumb: View {
+    let item: InventoryItem
+    var size: CGFloat = 34
+    var corner: CGFloat = 10
+
+    var body: some View {
+        if item.hasPhoto, let ui = PhotoStore.image(for: item.id, version: item.photoVersion) {
+            Image(uiImage: ui)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        } else {
+            Image(systemName: item.category.icon)
+                .font(.system(size: size * 0.45))
+                .foregroundStyle(item.category.color)
+                .frame(width: size, height: size)
+                .background(item.category.color.opacity(0.14),
+                            in: RoundedRectangle(cornerRadius: corner, style: .continuous))
+        }
     }
 }

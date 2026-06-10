@@ -21,11 +21,18 @@ struct ContentView: View {
                 .tabItem { Label("tab.inventory".loc, systemImage: "shippingbox.fill") }
                 .tag(1)
 
+            ExpensesView()
+                .tabItem { Label("tab.expenses".loc, systemImage: "creditcard.fill") }
+                .tag(2)
+
             InsightsView()
                 .tabItem { Label("tab.insights".loc, systemImage: "chart.pie.fill") }
-                .tag(2)
+                .tag(3)
         }
         .environment(router)
+        .onChange(of: router.switchToTab) { _, tab in
+            if let tab { selection = tab; router.switchToTab = nil }
+        }
         .onOpenURL { url in
             // Widget deep links: inventoryapp://scan  and  inventoryapp://open
             selection = 0                      // jump to Dashboard

@@ -18,16 +18,16 @@ struct StockTakeView: View {
     struct CountEntry: Identifiable {
         let id: UUID            // == item id
         var item: InventoryItem
-        var expected: Int       // system quantity at the time it was counted
-        var counted: Int
-        var diff: Int { counted - expected }
+        var expected: Double    // system quantity at the time it was counted
+        var counted: Double
+        var diff: Double { counted - expected }
     }
 
     @State private var counts: [CountEntry] = []
 
     // Count-entry prompt
     @State private var pendingItem: InventoryItem?
-    @State private var pendingCount = 0
+    @State private var pendingCount = 0.0
 
     @State private var showNotFound = false
     @State private var showSearch = false
@@ -85,8 +85,8 @@ struct StockTakeView: View {
         VStack(spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Stock Take").font(.headline).foregroundStyle(.white)
-                    Text("Scan a product and enter what's on the shelf")
+                    Text("stock.title".loc).font(.headline).foregroundStyle(.white)
+                    Text("stock.subtitle".loc)
                         .font(.caption).foregroundStyle(.white.opacity(0.8))
                 }
                 Spacer()
@@ -127,7 +127,7 @@ struct StockTakeView: View {
     private var sessionBar: some View {
         Group {
             if counts.isEmpty {
-                Text("Nothing counted yet")
+                Text("stock.nothingCounted".loc)
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.85))
                     .frame(maxWidth: .infinity)
@@ -137,11 +137,11 @@ struct StockTakeView: View {
                 VStack(spacing: 12) {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(counts.count) product\(counts.count == 1 ? "" : "s") counted")
+                            Text("\(counts.count) \("stock.productsCounted".loc)")
                                 .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                             Text(discrepancies == 0
-                                 ? "All match the system so far"
-                                 : "\(discrepancies) discrepanc\(discrepancies == 1 ? "y" : "ies") found")
+                                 ? "stock.allMatch".loc
+                                 : "\(discrepancies) \(discrepancies == 1 ? "stock.discOne".loc : "stock.discMany".loc) \("stock.found".loc)")
                                 .font(.caption)
                                 .foregroundStyle(discrepancies == 0 ? .white.opacity(0.8) : Color(hex: "F59E0B"))
                         }
@@ -155,7 +155,7 @@ struct StockTakeView: View {
                         }
                     }
                     Button { showReview = true; Haptics.tap() } label: {
-                        Label("Review & Apply", systemImage: "checkmark.circle.fill")
+                        Label("stock.reviewApply".loc, systemImage: "checkmark.circle.fill")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
@@ -189,30 +189,30 @@ struct StockTakeView: View {
 
             VStack(spacing: 4) {
                 Text(item.name).font(.title3.bold()).multilineTextAlignment(.center).lineLimit(2)
-                Text("System shows \(item.quantity) in stock")
+                Text("\("stock.systemShows".loc) \(item.formattedQuantity) \("stock.inStockWord".loc)")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            Text("Counted on shelf").font(.subheadline.weight(.semibold))
+            Text("stock.countedOnShelf".loc).font(.subheadline.weight(.semibold))
 
             HStack(spacing: 18) {
-                circleStep("minus") { pendingCount = max(0, pendingCount - 1) }
+                circleStep("minus") { pendingCount = max(0, pendingCount - (item.unit == .kg ? 0.5 : 1)) }
                 TextField("", value: $pendingCount, format: .number)
-                    .keyboardType(.numberPad)
+                    .keyboardType(item.unit == .kg ? .decimalPad : .numberPad)
                     .multilineTextAlignment(.center)
                     .font(.system(size: 36, weight: .bold, design: .rounded))
                     .frame(minWidth: 90)
                     .onChange(of: pendingCount) { _, v in if v < 0 { pendingCount = 0 } }
-                circleStep("plus") { pendingCount += 1 }
+                circleStep("plus") { pendingCount += (item.unit == .kg ? 0.5 : 1) }
             }
 
             // Live difference
             Group {
                 if diff == 0 {
-                    Label("Matches the system", systemImage: "checkmark.circle.fill")
+                    Label("stock.matches".loc, systemImage: "checkmark.circle.fill")
                         .foregroundStyle(Color(hex: "10B981"))
                 } else {
-                    Label(diff > 0 ? "\(diff) more than expected" : "\(-diff) missing",
+                    Label(diff > 0 ? "\(StockMovement.fmt(diff)) more than expected" : "\(StockMovement.fmt(-diff)) missing",
                           systemImage: diff > 0 ? "arrow.up.circle.fill" : "arrow.down.circle.fill")
                         .foregroundStyle(diff > 0 ? Color(hex: "10B981") : Color(hex: "EF4444"))
                 }
@@ -221,14 +221,14 @@ struct StockTakeView: View {
 
             HStack(spacing: 12) {
                 Button { dismissKeyboard(); pendingItem = nil; Haptics.tap() } label: {
-                    Text("Cancel")
+                    Text("stock.cancel".loc)
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity).padding(.vertical, 13)
                         .background(Color(.tertiarySystemFill), in: Capsule())
                         .foregroundStyle(.primary)
                 }
                 Button { saveCount(item) } label: {
-                    Text("Save Count")
+                    Text("stock.saveCount".loc)
                         .font(.subheadline.weight(.bold))
                         .frame(maxWidth: .infinity).padding(.vertical, 13)
                         .background(Theme.accent, in: Capsule())
@@ -255,11 +255,11 @@ struct StockTakeView: View {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(entry.item.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                                Text("System \(entry.expected) → counted \(entry.counted)")
+                                Text("\("stock.systemArrow".loc) \(StockMovement.fmt(entry.expected)) → \("stock.countedArrow".loc) \(StockMovement.fmt(entry.counted))")
                                     .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text(entry.diff == 0 ? "—" : (entry.diff > 0 ? "+\(entry.diff)" : "\(entry.diff)"))
+                            Text(entry.diff == 0 ? "—" : (entry.diff > 0 ? "+\(StockMovement.fmt(entry.diff))" : StockMovement.fmt(entry.diff)))
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(entry.diff == 0 ? .secondary
                                                  : (entry.diff > 0 ? Color(hex: "10B981") : Color(hex: "EF4444")))
@@ -268,31 +268,31 @@ struct StockTakeView: View {
                     .onDelete { counts.remove(atOffsets: $0) }
                 } header: {
                     let d = counts.filter { $0.diff != 0 }.count
-                    Text("\(counts.count) counted • \(d) discrepanc\(d == 1 ? "y" : "ies")")
+                    Text("\(counts.count) \("stock.countedSuffix".loc) • \(d) \(d == 1 ? "stock.discOne".loc : "stock.discMany".loc)")
                 }
 
                 Section {
                     Button {
                         shareReport()
                     } label: {
-                        Label("Share Report (PDF)", systemImage: "square.and.arrow.up")
+                        Label("stock.shareReport".loc, systemImage: "square.and.arrow.up")
                     }
                     Button {
                         applyCorrections()
                     } label: {
-                        Label("Apply Corrections", systemImage: "checkmark.circle.fill")
+                        Label("stock.applyCorrections".loc, systemImage: "checkmark.circle.fill")
                             .fontWeight(.semibold)
                     }
                     .disabled(counts.allSatisfy { $0.diff == 0 })
                 } footer: {
-                    Text("Applying updates each product's quantity to the counted figure and logs a correction in the activity history.")
+                    Text("stock.applyHint".loc)
                 }
             }
-            .navigationTitle("Review")
+            .navigationTitle("stock.review".loc)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Back") { showReview = false }
+                    Button("stock.back".loc) { showReview = false }
                 }
             }
         }
@@ -334,12 +334,12 @@ struct StockTakeView: View {
             VStack(spacing: 16) {
                 Image(systemName: "questionmark.circle.fill")
                     .font(.system(size: 46)).foregroundStyle(.orange)
-                Text("No matching product").font(.headline)
-                Text("This code isn't in your inventory yet, so there's nothing to count.")
+                Text("stock.noMatch".loc).font(.headline)
+                Text("stock.noMatchHint".loc)
                     .font(.subheadline).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                 Button { showNotFound = false; Haptics.tap() } label: {
-                    Text("Scan Again")
+                    Text("stock.scanAgain".loc)
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity).padding(.vertical, 13)
                         .background(Theme.brand, in: Capsule())
@@ -367,11 +367,11 @@ struct StockTakeView: View {
                     UIApplication.shared.open(url)
                 }
             } label: {
-                Text("Open Settings").font(.subheadline.weight(.semibold))
+                Text("camera.openSettings".loc).font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 22).padding(.vertical, 12)
                     .background(Theme.brand, in: Capsule()).foregroundStyle(.white)
             }
-            Button("Close") { dismiss() }.foregroundStyle(.white.opacity(0.8))
+            Button("common.close".loc) { dismiss() }.foregroundStyle(.white.opacity(0.8))
         }
     }
 

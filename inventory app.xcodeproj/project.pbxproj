@@ -23,9 +23,26 @@
 		337F6C9A2FC8DA0400559CCE /* inventory app.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "inventory app.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		3381DCBC2FCE307C00830CA0 /* Exceptions for "inventory app" folder in "inventory app" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				" Loan.swift",
+				FastSellView.swift,
+				"InventoryWidget 10.37.28.swift",
+				"InventoryWidget.swift 22-13-49-018.swift",
+				Untitled.swift,
+			);
+			target = 337F6C992FC8DA0400559CCE /* inventory app */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		337F6C9C2FC8DA0400559CCE /* inventory app */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				3381DCBC2FCE307C00830CA0 /* Exceptions for "inventory app" folder in "inventory app" target */,
+			);
 			path = "inventory app";
 			sourceTree = "<group>";
 		};

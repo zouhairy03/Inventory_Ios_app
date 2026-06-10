@@ -40,8 +40,8 @@ struct StockMovement: Identifiable, Codable, Hashable {
     var itemID: UUID
     var itemName: String          // cached so the feed renders even if item is deleted
     var sku: String
-    var change: Int               // signed: +received / -removed
-    var resultingQuantity: Int
+    var change: Double            // signed: +received / -removed
+    var resultingQuantity: Double
     var reason: MovementReason
     var unitPrice: Double = 0      // price at the time of this movement
     var unitCost: Double = 0       // cost at the time of this movement
@@ -54,7 +54,20 @@ struct StockMovement: Identifiable, Codable, Hashable {
         return Color(hex: "64748B")
     }
 
-    var changeLabel: String { change > 0 ? "+\(change)" : "\(change)" }
+    /// Signed change formatted without trailing ".0" (e.g. "+5.5", "-12").
+    var changeLabel: String {
+        let n = StockMovement.fmt(abs(change))
+        if change > 0 { return "+\(n)" }
+        if change < 0 { return "-\(n)" }
+        return n
+    }
+
+    static func fmt(_ v: Double) -> String {
+        if v == v.rounded() { return String(Int(v)) }
+        return String(format: "%.2f", v)
+            .replacingOccurrences(of: #"0+$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\.$"#, with: "", options: .regularExpression)
+    }
 }
 
 // MARK: - Codable (migration-safe: older saves lacked unitPrice/unitCost)
@@ -70,8 +83,8 @@ extension StockMovement {
         itemID            = try c.decode(UUID.self, forKey: .itemID)
         itemName          = try c.decodeIfPresent(String.self, forKey: .itemName) ?? ""
         sku               = try c.decodeIfPresent(String.self, forKey: .sku) ?? ""
-        change            = try c.decodeIfPresent(Int.self, forKey: .change) ?? 0
-        resultingQuantity = try c.decodeIfPresent(Int.self, forKey: .resultingQuantity) ?? 0
+        change            = try c.decodeIfPresent(Double.self, forKey: .change) ?? 0
+        resultingQuantity = try c.decodeIfPresent(Double.self, forKey: .resultingQuantity) ?? 0
         reason            = try c.decodeIfPresent(MovementReason.self, forKey: .reason) ?? .adjustment
         unitPrice         = try c.decodeIfPresent(Double.self, forKey: .unitPrice) ?? 0
         unitCost          = try c.decodeIfPresent(Double.self, forKey: .unitCost) ?? 0

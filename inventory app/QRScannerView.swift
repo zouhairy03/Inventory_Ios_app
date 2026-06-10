@@ -25,6 +25,18 @@ final class ScannerVC: UIViewController, AVCaptureMetadataOutputObjectsDelegate 
     private var lastSeen = Date.distantPast
     private let clearDelay: TimeInterval = 0.4   // tolerate brief flicker before re-arming
 
+    /// Clear the scan lock so the next code — even the same product — fires
+    /// again. Called when scanning resumes after a confirm card/sheet closes.
+    func rearm() {
+        lastReported = nil
+        lastSeen = .distantPast
+        if !session.isRunning {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                self?.session.startRunning()
+            }
+        }
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
@@ -144,6 +156,12 @@ struct QRScannerView: UIViewControllerRepresentable {
 
     func updateUIViewController(_ vc: ScannerVC, context: Context) {
         context.coordinator.parent = self
+        // Detect the pause→unpause transition: when a confirm card/sheet closes
+        // and scanning resumes, clear the last code so the SAME or a NEW item can
+        // be scanned again immediately (fixes "scanner only works once").
+        if vc.isPaused && !paused {
+            vc.rearm()
+        }
         vc.isPaused = paused
     }
 
@@ -199,7 +217,7 @@ struct ScannerScreen: View {
                     .animation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true),
                                value: scanLine)
             }
-            Text("Point at a product QR or barcode")
+            Text("qr.pointHint".loc)
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(.white)
                 .padding(.top, 28)
@@ -240,13 +258,13 @@ struct ScannerScreen: View {
                     UIApplication.shared.open(url)
                 }
             } label: {
-                Text("Open Settings")
+                Text("common.openSettings".loc)
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 22).padding(.vertical, 12)
                     .background(Theme.brand, in: Capsule())
                     .foregroundStyle(.white)
             }
-            Button("Close") { dismiss() }
+            Button("common.close".loc) { dismiss() }
                 .foregroundStyle(.white.opacity(0.8))
         }
     }

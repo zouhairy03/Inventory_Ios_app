@@ -16,7 +16,7 @@ struct ReorderView: View {
     @AppStorage("businessName") private var businessName = ""
 
     /// Editable order quantity per product (defaults to the suggested amount).
-    @State private var orderQty: [UUID: Int] = [:]
+    @State private var orderQty: [UUID: Double] = [:]
     @State private var shareItem: ShareItem?
 
     private var groups: [(supplier: String, items: [InventoryItem])] {
@@ -28,27 +28,27 @@ struct ReorderView: View {
             Group {
                 if groups.isEmpty {
                     ContentUnavailableView {
-                        Label("Everything's stocked", systemImage: "checkmark.seal.fill")
+                        Label("reorder.allStocked".loc, systemImage: "checkmark.seal.fill")
                     } description: {
-                        Text("No products are low or out of stock right now.")
+                        Text("reorder.allStockedHint".loc)
                     }
                 } else {
                     list
                 }
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("Reorder")
+            .navigationTitle("reorder.title".loc)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
+                    Button("settings.done".loc) { dismiss() }
                 }
                 if !groups.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button {
                             shareAll()
                         } label: {
-                            Label("Share All", systemImage: "square.and.arrow.up")
+                            Label("reorder.shareAll".loc, systemImage: "square.and.arrow.up")
                         }
                     }
                 }
@@ -70,7 +70,7 @@ struct ReorderView: View {
                     HStack {
                         Text(group.supplier)
                         Spacer()
-                        Text("\(group.items.count) item\(group.items.count == 1 ? "" : "s")")
+                        Text("\(group.items.count) \("reorder.items".loc)")
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -93,7 +93,7 @@ struct ReorderView: View {
                     .background(item.category.color.opacity(0.14), in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    Text("\(item.quantity) in stock  •  alert at \(item.lowStockThreshold)")
+                    Text("\(item.formattedQuantity) \("reorder.inStock".loc)  •  \("reorder.alertAt".loc) \(InventoryItem.formatQty(item.lowStockThreshold, unit: item.unit))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -101,17 +101,17 @@ struct ReorderView: View {
             }
 
             HStack(spacing: 14) {
-                Text("Order").font(.caption).foregroundStyle(.secondary)
+                Text("reorder.order".loc).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 stepButton("minus") {
-                    orderQty[item.id] = max(0, qty - 1)
+                    orderQty[item.id] = max(0, qty - (item.unit == .kg ? 0.5 : 1))
                 }
-                Text("\(qty)")
+                Text(InventoryItem.formatQty(qty, unit: item.unit))
                     .font(.headline.weight(.bold))
                     .frame(minWidth: 46)
-                    .contentTransition(.numericText(value: Double(qty)))
+                    .contentTransition(.numericText(value: qty))
                 stepButton("plus") {
-                    orderQty[item.id] = qty + 1
+                    orderQty[item.id] = qty + (item.unit == .kg ? 0.5 : 1)
                 }
             }
         }
@@ -138,7 +138,7 @@ struct ReorderView: View {
             Button {
                 shareGroup(group)
             } label: {
-                Label("Share PO (PDF)", systemImage: "doc.fill")
+                Label("reorder.sharePO".loc, systemImage: "doc.fill")
                     .font(.caption.weight(.semibold))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 10)
@@ -151,7 +151,7 @@ struct ReorderView: View {
                 Button {
                     sendWhatsApp(group, contact: contact)
                 } label: {
-                    Label("WhatsApp", systemImage: "paperplane.fill")
+                    Label("reorder.whatsapp".loc, systemImage: "paperplane.fill")
                         .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
@@ -209,10 +209,10 @@ struct ReorderView: View {
         let biz = businessName.trimmingCharacters(in: .whitespaces)
         var text = biz.isEmpty ? "Order request:\n\n" : "*\(biz)* — order request:\n\n"
         for it in po.items {
-            text += "• \(it.name) ×\(it.orderQty)\n"
+            text += "• \(it.name) ×\(StockMovement.fmt(it.orderQty))\n"
         }
         let total = po.items.reduce(0) { $0 + $1.orderQty }
-        text += "\nTotal: \(total) unit\(total == 1 ? "" : "s")\nThanks!"
+        text += "\nTotal: \(StockMovement.fmt(total))\nThanks!"
 
         if let url = WhatsApp.url(phone: contact, text: text) {
             UIApplication.shared.open(url)

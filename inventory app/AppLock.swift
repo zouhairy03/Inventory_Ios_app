@@ -128,10 +128,10 @@ struct LockGateView<Content: View>: View {
                     .foregroundStyle(.white)
 
                 VStack(spacing: 6) {
-                    Text("Inventory Locked")
+                    Text("lock.locked".loc)
                         .font(.title2.bold())
                         .foregroundStyle(.white)
-                    Text("Unlock with \(lock.biometryLabel) to continue.")
+                    Text(String(format: "lock.unlockWith".loc, lock.biometryLabel))
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.85))
                 }

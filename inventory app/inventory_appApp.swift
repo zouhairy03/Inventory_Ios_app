@@ -15,6 +15,10 @@ struct inventory_appApp: App {
     @State private var theme = ThemeManager()
     @State private var loc = LocalizationManager()
     @State private var account = AccountManager()
+    @State private var receipts = ReceiptStore()
+    @State private var expenses = ExpenseStore()
+    @State private var loans = LoanStore()
+    @State private var aiKey = AIKeyStore()
 
     init() {
         // Show low-stock banners even while the app is open.
@@ -32,6 +36,10 @@ struct inventory_appApp: App {
                             .environment(store)
                             .environment(theme)
                             .environment(loc)
+                            .environment(receipts)
+                            .environment(expenses)
+                            .environment(loans)
+                            .environment(aiKey)
                             .tint(theme.theme.accent)
                             .preferredColorScheme(theme.mode.colorScheme)
                             .environment(\.locale, loc.language.locale)

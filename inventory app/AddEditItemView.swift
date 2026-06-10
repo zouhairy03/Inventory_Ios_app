@@ -18,11 +18,12 @@ struct AddEditItemView: View {
     @State private var name = ""
     @State private var sku = ""
     @State private var autoSKU = true   // true while the SKU is app-generated (not user-typed)
-    @State private var category: ItemCategory = .electronics
-    @State private var quantity = 0
+    @State private var category: ItemCategory = .vegetables
+    @State private var unit: SellUnit = .caisse
+    @State private var quantity = 0.0
     @State private var cost = 0.0
     @State private var price = 0.0
-    @State private var threshold = 5
+    @State private var threshold = 5.0
     @State private var notes = ""
     @State private var supplierName = ""
     @State private var supplierContact = ""
@@ -46,11 +47,11 @@ struct AddEditItemView: View {
             Form {
                 photoSection
 
-                Section("Details") {
-                    TextField("Product name", text: $name)
+                Section("add.detailsSection".loc) {
+                    TextField("add.productName".loc, text: $name)
 
                     HStack {
-                        TextField("SKU / code", text: Binding(
+                        TextField("add.skuCode".loc, text: Binding(
                             get: { sku },
                             set: { sku = $0; autoSKU = false }   // typing = manual override
                         ))
@@ -67,23 +68,23 @@ struct AddEditItemView: View {
                                     .foregroundStyle(Theme.accent)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Generate a new SKU")
+                            .accessibilityLabel("add.genNewSKU".loc)
                         }
                     }
 
                     if store.skuExists(sku, excluding: editing?.id) {
-                        Label("Another product already uses this SKU.",
+                        Label("add.skuInUse".loc,
                               systemImage: "exclamationmark.triangle.fill")
                             .font(.caption)
                             .foregroundStyle(Color(hex: "F59E0B"))
                     } else if editing == nil && autoSKU {
-                        Text("Generated automatically. Type to set your own.")
+                        Text("add.skuAuto".loc)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
 
-                Section("Category") {
+                Section("add.categorySection".loc) {
                     LazyVGrid(columns: columns, spacing: 8) {
                         ForEach(ItemCategory.allCases) { cat in
                             categoryTile(cat)
@@ -92,62 +93,77 @@ struct AddEditItemView: View {
                     .padding(.vertical, 4)
                 }
 
-                Section("Stock & Pricing") {
-                    Stepper(value: $quantity, in: 0...100_000) {
-                        HStack {
-                            Text("Quantity")
-                            Spacer()
-                            Text("\(quantity)").foregroundStyle(.secondary)
+                Section("addedit.stockPricing".loc) {
+                    // How this product is sold — boxes, kg, sacks, or pieces.
+                    // Segmented so the choice is visible up front.
+                    Picker("addedit.soldBy".loc, selection: $unit) {
+                        ForEach(SellUnit.allCases) { u in
+                            Text(u.labelKey.loc).tag(u)
                         }
                     }
+                    .pickerStyle(.segmented)
+
+                    // Quantity — typed manually (no more tapping +/- 400 times).
                     HStack {
-                        Text("Cost (you pay)")
+                        Text("addedit.quantity".loc)
+                        Spacer()
+                        TextField("0", value: $quantity, format: .number)
+                            .keyboardType(unit == .kg ? .decimalPad : .numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .frame(maxWidth: 100)
+                        Text(unit.labelKey.loc).foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Text("addedit.costPer".loc + " " + unit.labelKey.loc)
                         Spacer()
                         TextField("0.00", value: $cost, format: .number)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
                             .frame(maxWidth: 120)
-                        Text("MAD").foregroundStyle(.secondary)
+                        Text(Loc.currency).foregroundStyle(.secondary)
                     }
                     HStack {
-                        Text("Price (you sell)")
+                        Text("addedit.pricePer".loc + " " + unit.labelKey.loc)
                         Spacer()
                         TextField("0.00", value: $price, format: .number)
                             .keyboardType(.decimalPad)
                             .multilineTextAlignment(.trailing)
                             .frame(maxWidth: 120)
-                        Text("MAD").foregroundStyle(.secondary)
+                        Text(Loc.currency).foregroundStyle(.secondary)
                     }
                     if price > 0 {
                         HStack {
-                            Text("Margin")
+                            Text("addedit.margin".loc)
                             Spacer()
                             Text("\((price - cost).asCurrency)  (\(Int(((price - cost) / price) * 100))%)")
                                 .foregroundStyle(price - cost >= 0 ? Color(hex: "10B981") : Color(hex: "EF4444"))
                                 .fontWeight(.semibold)
                         }
                     }
-                    Stepper(value: $threshold, in: 0...10_000) {
-                        HStack {
-                            Text("Low-stock alert at")
-                            Spacer()
-                            Text("\(threshold)").foregroundStyle(.secondary)
-                        }
+                    // Low-stock alert — also typed manually.
+                    HStack {
+                        Text("addedit.lowStockAt".loc)
+                        Spacer()
+                        TextField("0", value: $threshold, format: .number)
+                            .keyboardType(unit == .kg ? .decimalPad : .numberPad)
+                            .multilineTextAlignment(.trailing)
+                            .frame(maxWidth: 100)
+                        Text(unit.labelKey.loc).foregroundStyle(.secondary)
                     }
                 }
 
                 Section {
-                    TextField("Supplier name", text: $supplierName)
-                    TextField("Supplier contact (phone / WhatsApp)", text: $supplierContact)
+                    TextField("add.supplierName".loc, text: $supplierName)
+                    TextField("add.supplierContact".loc, text: $supplierContact)
                         .keyboardType(.phonePad)
                 } header: {
-                    Text("Supplier")
+                    Text("add.supplierSection".loc)
                 } footer: {
-                    Text("Used to build reorder lists. A phone number lets you send the order straight to WhatsApp.")
+                    Text("add.supplierFooter".loc)
                 }
 
-                Section("Notes") {
-                    TextField("Optional notes", text: $notes, axis: .vertical)
+                Section("add.notesSection".loc) {
+                    TextField("add.optionalNotes".loc, text: $notes, axis: .vertical)
                         .lineLimit(2...5)
                 }
             }
@@ -155,10 +171,10 @@ struct AddEditItemView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("common.cancel".loc) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { attemptSave() }
+                    Button("common.save".loc) { attemptSave() }
                         .fontWeight(.semibold)
                         .disabled(!isValid)
                 }
@@ -176,11 +192,11 @@ struct AddEditItemView: View {
                     }
                 }
             }
-            .alert("Duplicate SKU", isPresented: $showDuplicateAlert) {
-                Button("Save Anyway") { commitSave() }
-                Button("Cancel", role: .cancel) { }
+            .alert("add.dupTitle".loc, isPresented: $showDuplicateAlert) {
+                Button("add.saveAnyway".loc) { commitSave() }
+                Button("common.cancel".loc, role: .cancel) { }
             } message: {
-                Text("Another product already uses the SKU “\(sku)”. Scanning may match the wrong product. Save anyway?")
+                Text(String(format: "add.dupBody".loc, sku))
             }
         }
     }
@@ -203,7 +219,7 @@ struct AddEditItemView: View {
                             photoChanged = true
                             Haptics.tap()
                         } label: {
-                            Label("Remove", systemImage: "trash")
+                            Label("add.remove".loc, systemImage: "trash")
                                 .font(.subheadline.weight(.semibold))
                         }
                     }
@@ -276,7 +292,7 @@ struct AddEditItemView: View {
             }
             return
         }
-        name = e.name; sku = e.sku; category = e.category
+        name = e.name; sku = e.sku; category = e.category; unit = e.unit
         autoSKU = false                    // editing: never auto-touch an existing SKU
         quantity = e.quantity; cost = e.cost; price = e.price
         threshold = e.lowStockThreshold; notes = e.notes
@@ -296,7 +312,7 @@ struct AddEditItemView: View {
 
     private func commitSave() {
         if var e = editing {
-            e.name = name; e.sku = sku; e.category = category
+            e.name = name; e.sku = sku; e.category = category; e.unit = unit
             e.quantity = quantity; e.cost = cost; e.price = price
             e.lowStockThreshold = threshold; e.notes = notes
             e.supplierName = supplierName; e.supplierContact = supplierContact
@@ -316,7 +332,7 @@ struct AddEditItemView: View {
             var new = InventoryItem(
                 name: name.trimmingCharacters(in: .whitespaces),
                 sku: sku.isEmpty ? store.nextSKU(for: category) : sku,
-                category: category, quantity: quantity, cost: cost, price: price,
+                category: category, unit: unit, quantity: quantity, cost: cost, price: price,
                 lowStockThreshold: threshold, notes: notes,
                 supplierName: supplierName, supplierContact: supplierContact
             )

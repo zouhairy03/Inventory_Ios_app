@@ -71,7 +71,7 @@ struct QRLabelSheet: View {
                 if let img = QRCodeGenerator.image(from: item.sku) {
                     ShareLink(item: Image(uiImage: img),
                               preview: SharePreview(item.name, image: Image(uiImage: img))) {
-                        Label("Share / Print Label", systemImage: "square.and.arrow.up")
+                        Label("qr.shareLabel".loc, systemImage: "square.and.arrow.up")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
@@ -86,11 +86,11 @@ struct QRLabelSheet: View {
             .padding(.top, 30)
             .frame(maxWidth: .infinity)
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("Product Label")
+            .navigationTitle("qr.productLabel".loc)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("common.done".loc) { dismiss() }
                 }
             }
         }

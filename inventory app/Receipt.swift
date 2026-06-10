@@ -14,9 +14,17 @@ import UIKit
 struct SaleLine: Identifiable {
     let id = UUID()
     var name: String
-    var quantity: Int
+    var quantity: Double
     var unitPrice: Double
-    var lineTotal: Double { Double(quantity) * unitPrice }
+    var unitLabel: String = ""        // e.g. "kg", "caisse" — shown on the receipt
+    var lineTotal: Double { quantity * unitPrice }
+    /// Quantity without trailing ".0" for display.
+    var qtyText: String {
+        quantity == quantity.rounded() ? String(Int(quantity))
+            : String(format: "%.2f", quantity)
+                .replacingOccurrences(of: #"0+$"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"\.$"#, with: "", options: .regularExpression)
+    }
 }
 
 /// Wraps a temp file URL so it can drive a `.sheet(item:)`.
@@ -31,24 +39,25 @@ enum DocKind {
     case sale          // customer receipt: shows prices + money total
     case receiving     // goods received: shows unit counts + total units
 
-    var defaultTitle: String { self == .sale ? "Receipt" : "Goods Received" }
+    var defaultTitle: String { self == .sale ? "receipt.title".loc : "receipt.goodsReceived".loc }
 }
 
 enum ReceiptPDF {
     /// Render lines into a narrow receipt-style PDF; returns a temp file URL.
-    static func make(kind: DocKind, business: String, lines: [SaleLine], date: Date) -> URL? {
+    static func make(kind: DocKind, business: String, lines: [SaleLine], date: Date, party: String = "") -> URL? {
         let pageWidth: CGFloat = 320
         let margin: CGFloat = 26
         let rowH: CGFloat = 22
 
-        let topH: CGFloat = 116
+        let topH: CGFloat = 178
         let bottomH: CGFloat = 100
         let bodyH = CGFloat(max(lines.count, 1)) * rowH
         let pageRect = CGRect(x: 0, y: 0, width: pageWidth, height: topH + bodyH + bottomH)
 
         let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
-        let fileName = kind == .sale ? "receipt.pdf" : "goods-received.pdf"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(fileName)
+        let stamp = Int(Date().timeIntervalSince1970)
+        let base = kind == .sale ? "receipt" : "goods-received"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(base)-\(stamp).pdf")
 
         do {
             try renderer.writePDF(to: url) { ctx in
@@ -58,22 +67,41 @@ enum ReceiptPDF {
                 let trimmed = business.trimmingCharacters(in: .whitespaces)
                 let header = trimmed.isEmpty ? kind.defaultTitle : trimmed
                 PDFDraw.centered(header, font: .systemFont(ofSize: 21, weight: .bold),
-                                 color: .label, y: &y, width: pageWidth, gap: 4)
+                                 color: PDFDraw.ink, y: &y, width: pageWidth, gap: 4)
                 if !trimmed.isEmpty {
                     PDFDraw.centered(kind.defaultTitle, font: .systemFont(ofSize: 12, weight: .semibold),
-                                     color: .secondaryLabel, y: &y, width: pageWidth, gap: 2)
+                                     color: PDFDraw.inkSoft, y: &y, width: pageWidth, gap: 2)
                 }
-                PDFDraw.centered(date.formatted(date: .abbreviated, time: .shortened),
-                                 font: .systemFont(ofSize: 11), color: .secondaryLabel,
+                // Receive: a clear "Added to stock" subtitle + the smaller clarifying note.
+                if kind == .receiving {
+                    PDFDraw.centered("receipt.addedToStock".loc,
+                                     font: .systemFont(ofSize: 13, weight: .bold),
+                                     color: PDFDraw.ink, y: &y, width: pageWidth, gap: 4)
+                    PDFDraw.centered("receipt.receiveNote".loc,
+                                     font: .systemFont(ofSize: 9.5),
+                                     color: PDFDraw.inkSoft, y: &y, width: pageWidth, gap: 6)
+                }
+                PDFDraw.centered(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Loc.locale)),
+                                 font: .systemFont(ofSize: 11), color: PDFDraw.inkSoft,
                                  y: &y, width: pageWidth, gap: 16)
+
+                // Party line: "Supplier: X" for received goods, "Buyer: X" for a sale.
+                let partyTrim = party.trimmingCharacters(in: .whitespaces)
+                if !partyTrim.isEmpty {
+                    let label = kind == .receiving ? "receipt.supplier".loc : "receipt.buyer".loc
+                    PDFDraw.centered("\(label): \(partyTrim)",
+                                     font: .systemFont(ofSize: 12, weight: .semibold),
+                                     color: PDFDraw.ink, y: &y, width: pageWidth, gap: 14)
+                }
 
                 PDFDraw.separator(y: &y, margin: margin, width: pageWidth)
 
                 let itemFont = UIFont.systemFont(ofSize: 12)
                 for line in lines {
-                    let right = kind == .sale ? line.lineTotal.asCurrency : "×\(line.quantity)"
-                    let left  = kind == .sale ? "\(line.quantity)× \(line.name)" : line.name
-                    PDFDraw.row(left: left, right: right, font: itemFont, color: .label,
+                    let unitPart = line.unitLabel.isEmpty ? "" : " \(line.unitLabel)"
+                    let right = kind == .sale ? line.lineTotal.asCurrency : "\(line.qtyText)\(unitPart)"
+                    let left  = kind == .sale ? "\(line.qtyText)\(unitPart) × \(line.name)" : line.name
+                    PDFDraw.row(left: left, right: right, font: itemFont, color: PDFDraw.ink,
                                 y: &y, margin: margin, width: pageWidth, rowH: rowH)
                 }
 
@@ -82,17 +110,17 @@ enum ReceiptPDF {
                 let units = lines.reduce(0) { $0 + $1.quantity }
                 if kind == .sale {
                     let total = lines.reduce(0) { $0 + $1.lineTotal }
-                    PDFDraw.row(left: "Total (\(units) item\(units == 1 ? "" : "s"))",
+                    PDFDraw.row(left: "receipt.total".loc,
                                 right: total.asCurrency,
-                                font: .systemFont(ofSize: 15, weight: .bold), color: .label,
+                                font: .systemFont(ofSize: 15, weight: .bold), color: PDFDraw.ink,
                                 y: &y, margin: margin, width: pageWidth, rowH: 28)
                     y += 14
                     PDFDraw.centered("Thank you!", font: .systemFont(ofSize: 12, weight: .medium),
-                                     color: .secondaryLabel, y: &y, width: pageWidth, gap: 0)
+                                     color: PDFDraw.inkSoft, y: &y, width: pageWidth, gap: 0)
                 } else {
                     PDFDraw.row(left: "Products: \(lines.count)",
-                                right: "\(units) unit\(units == 1 ? "" : "s")",
-                                font: .systemFont(ofSize: 15, weight: .bold), color: .label,
+                                right: "\(StockMovement.fmt(units)) unit\(units == 1 ? "" : "s")",
+                                font: .systemFont(ofSize: 15, weight: .bold), color: PDFDraw.ink,
                                 y: &y, margin: margin, width: pageWidth, rowH: 28)
                 }
             }
@@ -101,13 +129,123 @@ enum ReceiptPDF {
     }
 }
 
-// MARK: - Purchase order PDF (A4, grouped by supplier)
+// MARK: - Wholesale receipt with QR (single buyer, per-sale prices)
+
+/// Everything needed to render one buyer's receipt.
+struct WholesaleReceipt {
+    var business: String
+    var buyer: String
+    var lines: [SaleLine]
+    var date: Date
+    var number: Int = 0      // running receipt number (0 if not from a saved receipt)
+    var isReceive: Bool = false   // true = goods-received doc; false = sale receipt
+
+    var totalUnits: Double { lines.reduce(0) { $0 + $1.quantity } }
+    var totalAmount: Double { lines.reduce(0) { $0 + $1.lineTotal } }
+
+    /// Compact, scannable text the QR encodes. Pipe-delimited so it stays small
+    /// and is easy to re-parse if you ever scan it back to verify.
+    var qrPayload: String {
+        var out = "RECU"
+        out += "|N:\(number)"
+        if !business.trimmingCharacters(in: .whitespaces).isEmpty { out += "|S:\(business)" }
+        if !buyer.trimmingCharacters(in: .whitespaces).isEmpty { out += "|C:\(buyer)" }
+        out += "|D:\(Int(date.timeIntervalSince1970))"
+        for l in lines {
+            let u = l.unitLabel.isEmpty ? "" : l.unitLabel
+            out += "|I:\(l.name)x\(l.qtyText)\(u)@\(Int(l.unitPrice))=\(Int(l.lineTotal))"
+        }
+        out += "|T:\(Int(totalAmount))"
+        return out
+    }
+}
+
+enum WholesaleReceiptPDF {
+    static func make(_ receipt: WholesaleReceipt) -> URL? {
+        let pageWidth: CGFloat = 320
+        let margin: CGFloat = 26
+        let rowH: CGFloat = 22
+
+        let topH: CGFloat = receipt.isReceive ? 156 : 132
+        let qrSide: CGFloat = 70          // small QR tucked in the corner
+        let bottomH: CGFloat = 70 + qrSide
+        let bodyH = CGFloat(max(receipt.lines.count, 1)) * rowH
+        let pageRect = CGRect(x: 0, y: 0, width: pageWidth, height: topH + bodyH + bottomH)
+
+        let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
+        let stamp = Int(Date().timeIntervalSince1970)
+        let base = receipt.isReceive ? "goods-received" : "receipt-qr"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(base)-\(stamp).pdf")
+
+        do {
+            try renderer.writePDF(to: url) { ctx in
+                ctx.beginPage()
+                var y: CGFloat = margin
+
+                let shop = receipt.business.trimmingCharacters(in: .whitespaces)
+                let titleKey = receipt.isReceive ? "receipt.goodsReceived" : "receipt.title"
+                let header = shop.isEmpty ? titleKey.loc : shop
+                PDFDraw.centered(header, font: .systemFont(ofSize: 21, weight: .bold),
+                                 color: PDFDraw.ink, y: &y, width: pageWidth, gap: 4)
+                PDFDraw.centered(titleKey.loc, font: .systemFont(ofSize: 12, weight: .semibold),
+                                 color: PDFDraw.inkSoft, y: &y, width: pageWidth, gap: 2)
+                if receipt.isReceive {
+                    PDFDraw.centered("receipt.addedToStock".loc, font: .systemFont(ofSize: 13, weight: .bold),
+                                     color: PDFDraw.ink, y: &y, width: pageWidth, gap: 4)
+                }
+                PDFDraw.centered(receipt.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Loc.locale)),
+                                 font: .systemFont(ofSize: 11), color: PDFDraw.inkSoft,
+                                 y: &y, width: pageWidth, gap: 6)
+
+                let buyer = receipt.buyer.trimmingCharacters(in: .whitespaces)
+                if !buyer.isEmpty {
+                    let partyLabel = receipt.isReceive ? "receipt.supplier".loc : "receipt.buyer".loc
+                    PDFDraw.centered("\(partyLabel): \(buyer)",
+                                     font: .systemFont(ofSize: 13, weight: .semibold),
+                                     color: PDFDraw.ink, y: &y, width: pageWidth, gap: 10)
+                } else {
+                    y += 6
+                }
+
+                PDFDraw.separator(y: &y, margin: margin, width: pageWidth)
+
+                let itemFont = UIFont.systemFont(ofSize: 12)
+                for line in receipt.lines {
+                    // e.g. "100 kg × Orange — 55 MAD/kg"  →  right column: line total
+                    let unitPart = line.unitLabel.isEmpty ? "" : " \(line.unitLabel)"
+                    let perUnit = "\(line.unitPrice.asNumber) \(Loc.currency)\(unitPart.isEmpty ? "" : "/\(line.unitLabel)")"
+                    let left = "\(line.qtyText)\(unitPart) × \(line.name)  —  \(perUnit)"
+                    PDFDraw.row(left: left, right: line.lineTotal.asCurrency, font: itemFont,
+                                color: PDFDraw.ink, y: &y, margin: margin, width: pageWidth, rowH: rowH)
+                }
+
+                PDFDraw.separator(y: &y, margin: margin, width: pageWidth)
+
+                PDFDraw.row(left: "receipt.total".loc,
+                            right: receipt.totalAmount.asCurrency,
+                            font: .systemFont(ofSize: 17, weight: .bold), color: PDFDraw.ink,
+                            y: &y, margin: margin, width: pageWidth, rowH: 30)
+
+                y += 10
+
+                // Small QR in the bottom-left corner, with a short label beside it.
+                if let qr = QRCodeGenerator.image(from: receipt.qrPayload) {
+                    qr.draw(in: CGRect(x: margin, y: y, width: qrSide, height: qrSide))
+                    PDFDraw.text("receipt.scanToVerify".loc,
+                                 font: .systemFont(ofSize: 9), color: PDFDraw.inkSoft,
+                                 at: CGPoint(x: margin + qrSide + 10, y: y + qrSide/2 - 6))
+                }
+            }
+            return url
+        } catch { return nil }
+    }
+}
 
 struct POItem {
     let name: String
     let sku: String
-    let inStock: Int
-    let orderQty: Int
+    let inStock: Double
+    let orderQty: Double
 }
 
 struct POGroup {
@@ -137,13 +275,13 @@ enum PurchaseOrderPDF {
                 let biz = business.trimmingCharacters(in: .whitespaces)
                 PDFDraw.left(biz.isEmpty ? "Purchase Order" : biz,
                              font: .systemFont(ofSize: 22, weight: .bold),
-                             color: .label, x: margin, y: &y, maxWidth: right - margin, gap: 2)
+                             color: PDFDraw.ink, x: margin, y: &y, maxWidth: right - margin, gap: 2)
                 if !biz.isEmpty {
                     PDFDraw.left("Purchase Order", font: .systemFont(ofSize: 13, weight: .semibold),
-                                 color: .secondaryLabel, x: margin, y: &y, maxWidth: right - margin, gap: 2)
+                                 color: PDFDraw.inkSoft, x: margin, y: &y, maxWidth: right - margin, gap: 2)
                 }
-                PDFDraw.left(date.formatted(date: .abbreviated, time: .shortened),
-                             font: .systemFont(ofSize: 11), color: .secondaryLabel,
+                PDFDraw.left(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Loc.locale)),
+                             font: .systemFont(ofSize: 11), color: PDFDraw.inkSoft,
                              x: margin, y: &y, maxWidth: right - margin, gap: 14)
 
                 func ensureSpace(_ needed: CGFloat) {
@@ -152,13 +290,13 @@ enum PurchaseOrderPDF {
 
                 for group in groups {
                     ensureSpace(70)
-                    PDFDraw.hline(y: &y, x0: margin, x1: right, color: .label, weight: 1.2, gapBefore: 4, gapAfter: 8)
+                    PDFDraw.hline(y: &y, x0: margin, x1: right, color: PDFDraw.ink, weight: 1.2, gapBefore: 4, gapAfter: 8)
 
                     PDFDraw.left(group.supplier, font: .systemFont(ofSize: 15, weight: .bold),
-                                 color: .label, x: margin, y: &y, maxWidth: right - margin, gap: 1)
+                                 color: PDFDraw.ink, x: margin, y: &y, maxWidth: right - margin, gap: 1)
                     let contact = group.supplierContact.trimmingCharacters(in: .whitespaces)
                     if !contact.isEmpty {
-                        PDFDraw.left(contact, font: .systemFont(ofSize: 11), color: .secondaryLabel,
+                        PDFDraw.left(contact, font: .systemFont(ofSize: 11), color: PDFDraw.inkSoft,
                                      x: margin, y: &y, maxWidth: right - margin, gap: 8)
                     } else {
                         y += 6
@@ -166,30 +304,30 @@ enum PurchaseOrderPDF {
 
                     // Column headers
                     let head = UIFont.systemFont(ofSize: 10, weight: .semibold)
-                    PDFDraw.text("PRODUCT", font: head, color: .secondaryLabel, at: CGPoint(x: margin, y: y))
-                    PDFDraw.rightAligned("IN STOCK", font: head, color: .secondaryLabel, rightX: colStock + 40, y: y)
-                    PDFDraw.rightAligned("ORDER", font: head, color: .secondaryLabel, rightX: colOrder + 40, y: y)
+                    PDFDraw.text("PRODUCT", font: head, color: PDFDraw.inkSoft, at: CGPoint(x: margin, y: y))
+                    PDFDraw.rightAligned("IN STOCK", font: head, color: PDFDraw.inkSoft, rightX: colStock + 40, y: y)
+                    PDFDraw.rightAligned("ORDER", font: head, color: PDFDraw.inkSoft, rightX: colOrder + 40, y: y)
                     y += 16
-                    PDFDraw.hline(y: &y, x0: margin, x1: right, color: .separator, weight: 0.6, gapBefore: 0, gapAfter: 6)
+                    PDFDraw.hline(y: &y, x0: margin, x1: right, color: PDFDraw.hair, weight: 0.6, gapBefore: 0, gapAfter: 6)
 
                     let rowFont = UIFont.systemFont(ofSize: 12)
                     for it in group.items {
                         ensureSpace(22)
                         let label = it.sku.isEmpty ? it.name : "\(it.name)  ·  \(it.sku)"
-                        PDFDraw.text(label, font: rowFont, color: .label,
+                        PDFDraw.text(label, font: rowFont, color: PDFDraw.ink,
                                      at: CGPoint(x: margin, y: y), maxWidth: colStock - margin - 10)
-                        PDFDraw.rightAligned("\(it.inStock)", font: rowFont, color: .secondaryLabel,
+                        PDFDraw.rightAligned(StockMovement.fmt(it.inStock), font: rowFont, color: PDFDraw.inkSoft,
                                              rightX: colStock + 40, y: y)
-                        PDFDraw.rightAligned("\(it.orderQty)", font: .systemFont(ofSize: 12, weight: .bold),
-                                             color: .label, rightX: colOrder + 40, y: y)
+                        PDFDraw.rightAligned(StockMovement.fmt(it.orderQty), font: .systemFont(ofSize: 12, weight: .bold),
+                                             color: PDFDraw.ink, rightX: colOrder + 40, y: y)
                         y += 22
                     }
 
                     let totalUnits = group.items.reduce(0) { $0 + $1.orderQty }
-                    PDFDraw.hline(y: &y, x0: margin, x1: right, color: .separator, weight: 0.6, gapBefore: 2, gapAfter: 6)
-                    PDFDraw.rightAligned("Total to order: \(totalUnits) unit\(totalUnits == 1 ? "" : "s")",
+                    PDFDraw.hline(y: &y, x0: margin, x1: right, color: PDFDraw.hair, weight: 0.6, gapBefore: 2, gapAfter: 6)
+                    PDFDraw.rightAligned("Total to order: \(StockMovement.fmt(totalUnits))",
                                          font: .systemFont(ofSize: 12, weight: .semibold),
-                                         color: .label, rightX: colOrder + 40, y: y)
+                                         color: PDFDraw.ink, rightX: colOrder + 40, y: y)
                     y += 26
                 }
             }
@@ -203,9 +341,9 @@ enum PurchaseOrderPDF {
 struct StockTakeLine {
     let name: String
     let sku: String
-    let expected: Int
-    let counted: Int
-    var diff: Int { counted - expected }
+    let expected: Double
+    let counted: Double
+    var diff: Double { counted - expected }
 }
 
 enum StockTakePDF {
@@ -229,13 +367,13 @@ enum StockTakePDF {
                 let biz = business.trimmingCharacters(in: .whitespaces)
                 PDFDraw.left(biz.isEmpty ? "Stock Take" : biz,
                              font: .systemFont(ofSize: 22, weight: .bold),
-                             color: .label, x: margin, y: &y, maxWidth: right - margin, gap: 2)
+                             color: PDFDraw.ink, x: margin, y: &y, maxWidth: right - margin, gap: 2)
                 if !biz.isEmpty {
                     PDFDraw.left("Stock Take Report", font: .systemFont(ofSize: 13, weight: .semibold),
-                                 color: .secondaryLabel, x: margin, y: &y, maxWidth: right - margin, gap: 2)
+                                 color: PDFDraw.inkSoft, x: margin, y: &y, maxWidth: right - margin, gap: 2)
                 }
-                PDFDraw.left(date.formatted(date: .abbreviated, time: .shortened),
-                             font: .systemFont(ofSize: 11), color: .secondaryLabel,
+                PDFDraw.left(date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Loc.locale)),
+                             font: .systemFont(ofSize: 11), color: PDFDraw.inkSoft,
                              x: margin, y: &y, maxWidth: right - margin, gap: 14)
 
                 func ensureSpace(_ needed: CGFloat) {
@@ -243,34 +381,34 @@ enum StockTakePDF {
                 }
 
                 let head = UIFont.systemFont(ofSize: 10, weight: .semibold)
-                PDFDraw.text("PRODUCT", font: head, color: .secondaryLabel, at: CGPoint(x: margin, y: y))
-                PDFDraw.rightAligned("SYSTEM", font: head, color: .secondaryLabel, rightX: colExp, y: y)
-                PDFDraw.rightAligned("COUNTED", font: head, color: .secondaryLabel, rightX: colCnt, y: y)
-                PDFDraw.rightAligned("DIFF", font: head, color: .secondaryLabel, rightX: colDiff, y: y)
+                PDFDraw.text("PRODUCT", font: head, color: PDFDraw.inkSoft, at: CGPoint(x: margin, y: y))
+                PDFDraw.rightAligned("SYSTEM", font: head, color: PDFDraw.inkSoft, rightX: colExp, y: y)
+                PDFDraw.rightAligned("COUNTED", font: head, color: PDFDraw.inkSoft, rightX: colCnt, y: y)
+                PDFDraw.rightAligned("DIFF", font: head, color: PDFDraw.inkSoft, rightX: colDiff, y: y)
                 y += 16
-                PDFDraw.hline(y: &y, x0: margin, x1: right, color: .label, weight: 1, gapBefore: 0, gapAfter: 6)
+                PDFDraw.hline(y: &y, x0: margin, x1: right, color: PDFDraw.ink, weight: 1, gapBefore: 0, gapAfter: 6)
 
                 let rowFont = UIFont.systemFont(ofSize: 12)
                 for line in lines {
                     ensureSpace(22)
                     let label = line.sku.isEmpty ? line.name : "\(line.name)  ·  \(line.sku)"
-                    PDFDraw.text(label, font: rowFont, color: .label,
+                    PDFDraw.text(label, font: rowFont, color: PDFDraw.ink,
                                  at: CGPoint(x: margin, y: y), maxWidth: colExp - margin - 60)
-                    PDFDraw.rightAligned("\(line.expected)", font: rowFont, color: .secondaryLabel, rightX: colExp, y: y)
-                    PDFDraw.rightAligned("\(line.counted)", font: rowFont, color: .label, rightX: colCnt, y: y)
+                    PDFDraw.rightAligned(StockMovement.fmt(line.expected), font: rowFont, color: PDFDraw.inkSoft, rightX: colExp, y: y)
+                    PDFDraw.rightAligned(StockMovement.fmt(line.counted), font: rowFont, color: PDFDraw.ink, rightX: colCnt, y: y)
                     let diffColor: UIColor = line.diff == 0 ? .secondaryLabel
                         : (line.diff > 0 ? UIColor(red: 0.06, green: 0.72, blue: 0.51, alpha: 1)
                                          : UIColor(red: 0.94, green: 0.27, blue: 0.27, alpha: 1))
-                    let diffText = line.diff > 0 ? "+\(line.diff)" : "\(line.diff)"
+                    let diffText = line.diff > 0 ? "+\(StockMovement.fmt(line.diff))" : StockMovement.fmt(line.diff)
                     PDFDraw.rightAligned(diffText, font: .systemFont(ofSize: 12, weight: .bold),
                                          color: diffColor, rightX: colDiff, y: y)
                     y += 22
                 }
 
-                PDFDraw.hline(y: &y, x0: margin, x1: right, color: .separator, weight: 0.6, gapBefore: 2, gapAfter: 6)
+                PDFDraw.hline(y: &y, x0: margin, x1: right, color: PDFDraw.hair, weight: 0.6, gapBefore: 2, gapAfter: 6)
                 let discrepancies = lines.filter { $0.diff != 0 }.count
                 PDFDraw.left("Products counted: \(lines.count)   •   Discrepancies: \(discrepancies)",
-                             font: .systemFont(ofSize: 12, weight: .semibold), color: .label,
+                             font: .systemFont(ofSize: 12, weight: .semibold), color: PDFDraw.ink,
                              x: margin, y: &y, maxWidth: right - margin, gap: 0)
             }
             return url
@@ -281,6 +419,12 @@ enum StockTakePDF {
 // MARK: - Shared PDF drawing helpers
 
 enum PDFDraw {
+    /// Fixed colors for PDF output — NEVER use .label/.secondaryLabel in a PDF,
+    /// they turn white in dark mode and vanish on the white page.
+    static let ink     = UIColor.black
+    static let inkSoft = UIColor(white: 0.4, alpha: 1)
+    static let hair    = UIColor(white: 0.8, alpha: 1)
+
     static func centered(_ text: String, font: UIFont, color: UIColor,
                          y: inout CGFloat, width: CGFloat, gap: CGFloat) {
         let p = NSMutableParagraphStyle(); p.alignment = .center; p.lineBreakMode = .byTruncatingTail
@@ -330,7 +474,7 @@ enum PDFDraw {
     }
 
     static func separator(y: inout CGFloat, margin: CGFloat, width: CGFloat) {
-        hline(y: &y, x0: margin, x1: width - margin, color: .separator, weight: 0.8, gapBefore: 0, gapAfter: 12)
+        hline(y: &y, x0: margin, x1: width - margin, color: PDFDraw.hair, weight: 0.8, gapBefore: 0, gapAfter: 12)
     }
 
     static func hline(y: inout CGFloat, x0: CGFloat, x1: CGFloat, color: UIColor,

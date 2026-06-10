@@ -29,7 +29,7 @@ struct ItemRow: View {
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Text("\(item.quantity) in stock")
+                    Text("\(item.formattedQuantity) in stock")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(item.status.color)
                 }

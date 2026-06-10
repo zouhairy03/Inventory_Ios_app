@@ -31,7 +31,7 @@ final class InventoryStore {
 
     // MARK: - Derived stats
 
-    var totalItems: Int { items.reduce(0) { $0 + $1.quantity } }
+    var totalItems: Double { items.reduce(0) { $0 + $1.quantity } }
     var totalValue: Double { items.reduce(0) { $0 + $1.totalValue } }     // retail value
     var totalCostValue: Double { items.reduce(0) { $0 + $1.totalCost } }  // money invested
     var potentialProfit: Double { items.reduce(0) { $0 + $1.potentialProfit } }
@@ -45,7 +45,7 @@ final class InventoryStore {
         }.sorted { $0.value > $1.value }
     }
 
-    func quantityByCategory() -> [(category: ItemCategory, qty: Int)] {
+    func quantityByCategory() -> [(category: ItemCategory, qty: Double)] {
         ItemCategory.allCases.compactMap { cat in
             let qty = items.filter { $0.category == cat }.reduce(0) { $0 + $1.quantity }
             return qty > 0 ? (cat, qty) : nil
@@ -87,6 +87,54 @@ final class InventoryStore {
         movements.filter { $0.itemID == item.id }
     }
 
+    /// Live "watch the lot" figures for one product, for today.
+    struct ItemDayStats {
+        var soldToday: Double = 0       // units sold today
+        var revenueToday: Double = 0    // money from today's sales
+        var receivedToday: Double = 0   // units received today
+        var left: Double = 0            // current stock on hand
+        var startedWith: Double = 0     // left + soldToday (approx start-of-trading)
+        /// Units sold per hour since the day's first sale (0 if none / <1 elapsed).
+        var perHour: Double = 0
+        /// Rough hours until sold out at the current pace (nil if not selling).
+        var hoursToEmpty: Double?
+    }
+
+    func dayStats(for item: InventoryItem) -> ItemDayStats {
+        let cal = Calendar.current
+        let now = Date()
+        let todays = movements.filter {
+            $0.itemID == item.id && cal.isDateInToday($0.date)
+        }
+        var s = ItemDayStats()
+        s.left = items.first { $0.id == item.id }?.quantity ?? item.quantity
+
+        var firstSale: Date?
+        for m in todays {
+            if m.reason == .sale {
+                let q = abs(m.change)
+                s.soldToday += q
+                s.revenueToday += Double(q) * m.unitPrice
+                if firstSale == nil || m.date < firstSale! { firstSale = m.date }
+            } else if m.change > 0 {
+                s.receivedToday += m.change
+            }
+        }
+        s.startedWith = s.left + s.soldToday
+
+        // Pace: units/hour since the first sale today.
+        if let first = firstSale {
+            let hours = max(now.timeIntervalSince(first) / 3600, 0.25)  // min 15 min
+            if s.soldToday > 0 {
+                s.perHour = Double(s.soldToday) / hours
+                if s.perHour > 0 && s.left > 0 {
+                    s.hoursToEmpty = Double(s.left) / s.perHour
+                }
+            }
+        }
+        return s
+    }
+
     // MARK: - Reorder (low/out items grouped by supplier)
 
     static let unassignedSupplier = "Unassigned supplier"
@@ -113,7 +161,7 @@ final class InventoryStore {
     struct SalesStats {
         var revenue: Double = 0
         var profit: Double = 0
-        var units: Int = 0
+        var units: Double = 0
         var sales: Int = 0
     }
 
@@ -181,18 +229,75 @@ final class InventoryStore {
     }
 
     /// Adjust an item's quantity (clamped to zero) and record the movement.
+    /// Fast wholesale sale: remove `qty` units at an agreed `unitPrice`
+    /// (negotiated per buyer / per day), optionally tagged with a buyer name.
+    /// Returns the recorded movement so the caller can build a receipt.
+    /// Clamps to available stock and won't sell more than is on hand.
+    @discardableResult
+    func sell(_ item: InventoryItem, qty: Double, unitPrice: Double,
+              buyer: String = "") -> StockMovement? {
+        guard let idx = items.firstIndex(where: { $0.id == item.id }) else { return nil }
+        let available = items[idx].quantity
+        let sold = max(0, min(qty, available))       // never oversell
+        guard sold > 0 else { return nil }
+
+        let beforeStatus = items[idx].status
+        let newQty = available - sold
+        items[idx].quantity = newQty
+        saveItems()
+
+        let note = buyer.trimmingCharacters(in: .whitespaces)
+        let m = StockMovement(itemID: item.id, itemName: item.name, sku: item.sku,
+                              change: -sold, resultingQuantity: newQty,
+                              reason: .sale, unitPrice: unitPrice, unitCost: items[idx].cost,
+                              note: note)
+        movements.insert(m, at: 0)
+        if movements.count > 1000 { movements = Array(movements.prefix(1000)) }
+        saveMovements()
+
+        if items[idx].status.rank > beforeStatus.rank {
+            NotificationManager.notifyLowStock(items[idx])
+        }
+        Haptics.success()
+        return m
+    }
+
     func adjustQuantity(_ item: InventoryItem,
-                        by delta: Int,
+                        by delta: Double,
                         reason: MovementReason = .adjustment,
-                        note: String = "") {
+                        note: String = "",
+                        unitPrice: Double? = nil,
+                        unitCost: Double? = nil) {
         guard let idx = items.firstIndex(where: { $0.id == item.id }) else { return }
         let beforeStatus = items[idx].status
-        let newQty = max(0, items[idx].quantity + delta)
-        let applied = newQty - items[idx].quantity        // real change after clamping
+        let oldQty = items[idx].quantity
+        let newQty = max(0, oldQty + delta)
+        let applied = newQty - oldQty                     // real change after clamping
+
+        // Weighted-average cost: when receiving stock at a (positive) cost, blend
+        // the new batch's cost with the existing stock's cost by quantity. This
+        // keeps the product's cost honest when prices change between deliveries.
+        // e.g. 37kg @20 + 20kg @30  ->  (37*20 + 20*30)/57 = 23.5 /unit.
+        var costForMovement = unitCost
+        if applied > 0, let batchCost = unitCost, batchCost > 0 {
+            let existingValue = max(0, oldQty) * items[idx].cost
+            let incomingValue = applied * batchCost
+            let totalQty = max(0, oldQty) + applied
+            if totalQty > 0 {
+                items[idx].cost = (existingValue + incomingValue) / totalQty
+            }
+        }
+        // On a sale (stock leaving), record what the goods cost us right now, so
+        // the financial report's cost-of-goods/profit is correct.
+        if applied < 0 && reason == .sale {
+            costForMovement = items[idx].cost
+        }
+
         items[idx].quantity = newQty
         saveItems()
         if applied != 0 {
-            log(items[idx], change: applied, resulting: newQty, reason: reason, note: note)
+            log(items[idx], change: applied, resulting: newQty, reason: reason,
+                note: note, unitPrice: unitPrice, unitCost: costForMovement)
             // Only alert when stock gets worse (in-stock → low/out, or low → out).
             if items[idx].status.rank > beforeStatus.rank {
                 NotificationManager.notifyLowStock(items[idx])
@@ -203,7 +308,7 @@ final class InventoryStore {
     /// Stock-take: set each product's quantity to the counted value, logging a
     /// correction for every product whose count differs from the system figure.
     @discardableResult
-    func applyStockTake(_ counts: [(item: InventoryItem, counted: Int)]) -> Int {
+    func applyStockTake(_ counts: [(item: InventoryItem, counted: Double)]) -> Int {
         var corrected = 0
         for entry in counts {
             guard let idx = items.firstIndex(where: { $0.id == entry.item.id }) else { continue }
@@ -224,11 +329,14 @@ final class InventoryStore {
 
     // MARK: - Movement log
 
-    private func log(_ item: InventoryItem, change: Int, resulting: Int,
-                     reason: MovementReason, note: String = "") {
+    private func log(_ item: InventoryItem, change: Double, resulting: Double,
+                     reason: MovementReason, note: String = "",
+                     unitPrice: Double? = nil, unitCost: Double? = nil) {
         let m = StockMovement(itemID: item.id, itemName: item.name, sku: item.sku,
                               change: change, resultingQuantity: resulting,
-                              reason: reason, unitPrice: item.price, unitCost: item.cost,
+                              reason: reason,
+                              unitPrice: unitPrice ?? item.price,
+                              unitCost: unitCost ?? item.cost,
                               note: note)
         movements.insert(m, at: 0)
         if movements.count > 1000 { movements = Array(movements.prefix(1000)) }
@@ -307,7 +415,7 @@ final class InventoryStore {
            let decoded = try? JSONDecoder().decode([InventoryItem].self, from: data) {
             items = decoded
         } else {
-            items = InventoryItem.samples
+            items = []          // start empty — no demo products
             saveItems()
         }
 
@@ -325,12 +433,15 @@ final class InventoryStore {
     /// every product photo embedded as base64 — so a single .json restores
     /// everything, even on a new phone. Versioned for forward compatibility.
     struct BackupFile: Codable {
-        var schema = 1
+        var schema = 4
         var createdAt = Date()
         var appVersion: String = BackupFile.currentAppVersion
         var items: [InventoryItem]
         var movements: [StockMovement]
         var photos: [String: String] = [:]   // itemID.uuidString : base64 JPEG
+        var receipts: [SavedReceipt]? = nil   // schema 2+: saved sale receipts
+        var expenses: [Expense]? = nil        // schema 3+: operational expenses
+        var loans: [Loan]? = nil              // schema 4+: loans / debts
 
         static var currentAppVersion: String {
             (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0"
@@ -342,12 +453,18 @@ final class InventoryStore {
         var items: Int
         var movements: Int
         var photos: Int
+        var receipts: Int
+        var expenses: Int
+        var loans: Int
         var createdAt: Date
     }
 
     /// Build a backup and write it to a temp file; returns the URL to share.
     /// Filename carries the date, e.g. "Inventory-Backup-2026-05-30.json".
-    func makeBackupFile() -> URL? {
+    /// Pass the receipt store to include saved sale receipts in the backup.
+    func makeBackupFile(receipts receiptList: [SavedReceipt] = [],
+                        expenses expenseList: [Expense] = [],
+                        loans loanList: [Loan] = []) -> URL? {
         var photos: [String: String] = [:]
         for item in items where item.hasPhoto {
             if let img = PhotoStore.image(for: item.id, version: item.photoVersion),
@@ -356,7 +473,10 @@ final class InventoryStore {
             }
         }
 
-        let backup = BackupFile(items: items, movements: movements, photos: photos)
+        var backup = BackupFile(items: items, movements: movements, photos: photos)
+        backup.receipts = receiptList
+        backup.expenses = expenseList
+        backup.loans = loanList
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
@@ -375,14 +495,24 @@ final class InventoryStore {
         return BackupSummary(items: backup.items.count,
                              movements: backup.movements.count,
                              photos: backup.photos.count,
+                             receipts: backup.receipts?.count ?? 0,
+                             expenses: backup.expenses?.count ?? 0,
+                             loans: backup.loans?.count ?? 0,
                              createdAt: backup.createdAt)
     }
 
+    /// Result of a restore: the decoded receipts and expenses to load into
+    /// their stores. Nil overall means the file couldn't be read.
+    struct RestoreResult {
+        var receipts: [SavedReceipt]
+        var expenses: [Expense]
+        var loans: [Loan]
+    }
+
     /// Replace ALL current data with the backup's contents (full restore).
-    /// Returns true on success. Photos are rewritten to disk too.
     @discardableResult
-    func restore(from url: URL) -> Bool {
-        guard let backup = decodeBackup(at: url) else { return false }
+    func restore(from url: URL) -> RestoreResult? {
+        guard let backup = decodeBackup(at: url) else { return nil }
 
         // Swap data in.
         items = backup.items
@@ -400,7 +530,9 @@ final class InventoryStore {
         saveItems()
         saveMovements()
         publishWidget()
-        return true
+        return RestoreResult(receipts: backup.receipts ?? [],
+                             expenses: backup.expenses ?? [],
+                             loans: backup.loans ?? [])
     }
 
     private func decodeBackup(at url: URL) -> BackupFile? {

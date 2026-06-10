@@ -10,7 +10,17 @@ struct SettingsView: View {
     @Environment(InventoryStore.self) private var store
     @Environment(ThemeManager.self) private var themeManager
     @Environment(LocalizationManager.self) private var loc
+    @Environment(ReceiptStore.self) private var receiptStore
+    @Environment(ExpenseStore.self) private var expenseStore
+    @Environment(LoanStore.self) private var loanStore
+    @Environment(AIKeyStore.self) private var aiKey
+    @Environment(AppRouter.self) private var router
     @Environment(\.dismiss) private var dismiss
+    @State private var apiKeyInput = ""
+    @State private var reportStart = Calendar.current.startOfDay(for: Date())
+    @State private var reportEnd = Date()
+    @State private var reportShare: ShareItem?
+    @State private var buildingReport = false
 
     @AppStorage(NotificationManager.enabledKey) private var alertsEnabled = false
     @AppStorage("businessName") private var businessName = ""
@@ -37,9 +47,14 @@ struct SettingsView: View {
             List {
                 Section {
                     NavigationLink {
+                        AccountSettingsView()
+                    } label: {
+                        menuRow("account.title".loc, "person.crop.circle.fill", Theme.accent)
+                    }
+                    NavigationLink {
                         appearanceScreen
                     } label: {
-                        menuRow("settings.appearance".loc, "paintbrush.fill", Theme.accent)
+                        menuRow("settings.appearance".loc, "paintbrush.fill", Color(hex: "EC4899"))
                     }
                     NavigationLink {
                         notificationsScreen
@@ -50,6 +65,22 @@ struct SettingsView: View {
                         securityScreen
                     } label: {
                         menuRow("settings.security".loc, "lock.fill", Color(hex: "10B981"))
+                    }
+                    NavigationLink {
+                        aiScreen
+                    } label: {
+                        menuRow("ai.title".loc, "sparkles", Color(hex: "A855F7"))
+                    }
+                    NavigationLink {
+                        reportScreen
+                    } label: {
+                        menuRow("report.menuTitle".loc, "doc.text.fill", Color(hex: "0EA5E9"))
+                    }
+                    Button {
+                        router.startTour = true
+                        dismiss()
+                    } label: {
+                        menuRow("tour.showAgain".loc, "questionmark.circle.fill", Color(hex: "10B981"))
                     }
                     NavigationLink {
                         receiptsScreen
@@ -87,7 +118,7 @@ struct SettingsView: View {
             }
             .onAppear {
                 regenerateExports()
-                backupURL = store.makeBackupFile()
+                backupURL = store.makeBackupFile(receipts: receiptStore.receipts, expenses: expenseStore.expenses, loans: loanStore.loans)
             }
         }
     }
@@ -109,15 +140,15 @@ struct SettingsView: View {
         }
         .navigationTitle("settings.notifications".loc)
         .navigationBarTitleDisplayMode(.inline)
-        .alert("Notifications are off", isPresented: $permissionDenied) {
-            Button("Open Settings") {
+        .alert("settings.notifOffTitle".loc, isPresented: $permissionDenied) {
+            Button("common.openSettings".loc) {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     UIApplication.shared.open(url)
                 }
             }
-            Button("Not now", role: .cancel) { }
+            Button("settings.notNow".loc, role: .cancel) { }
         } message: {
-            Text("Allow notifications in the Settings app to receive low-stock alerts.")
+            Text("settings.notifOffBody".loc)
         }
     }
 
@@ -126,6 +157,136 @@ struct SettingsView: View {
             securitySection
         }
         .navigationTitle("settings.security".loc)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var reportScreen: some View {
+        Form {
+            Section {
+                DatePicker("report.from".loc, selection: $reportStart, displayedComponents: .date)
+                DatePicker("report.to".loc, selection: $reportEnd, displayedComponents: .date)
+            } header: {
+                Text("report.range".loc)
+            } footer: {
+                Text("report.rangeHint".loc)
+            }
+
+            Section {
+                Button {
+                    exportReport()
+                } label: {
+                    HStack {
+                        if buildingReport { ProgressView().controlSize(.small) }
+                        Label("report.export".loc, systemImage: "square.and.arrow.up")
+                    }
+                }
+                .disabled(buildingReport)
+            } footer: {
+                Text("report.includes".loc)
+            }
+        }
+        .navigationTitle("report.menuTitle".loc)
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(item: $reportShare) { item in
+            ShareSheet(items: [item.url])
+        }
+    }
+
+    private func exportReport() {
+        buildingReport = true
+        // Normalize range to whole days (start 00:00 → end 23:59).
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: reportStart)
+        let end = cal.date(bySettingHour: 23, minute: 59, second: 59, of: reportEnd) ?? reportEnd
+
+        // Sales (per-transaction) from movements in range.
+        // Resolve each movement's unit from its product (by id, then SKU).
+        let sales: [FinancialReport.SaleRow] = store.movements
+            .filter { $0.reason == .sale && $0.date >= start && $0.date <= end }
+            .sorted { $0.date < $1.date }
+            .map { m in
+                let product = store.items.first { $0.id == m.itemID }
+                    ?? store.items.first { $0.sku == m.sku }
+                let unit = product?.unit.labelKey.loc ?? ""
+                return FinancialReport.SaleRow(
+                    date: m.date, name: m.itemName, qty: abs(m.change),
+                    unitLabel: unit, unitPrice: m.unitPrice, unitCost: m.unitCost)
+            }
+
+        let expenses: [FinancialReport.ExpenseRow] = expenseStore.expenses
+            .filter { $0.date >= start && $0.date <= end }
+            .sorted { $0.date < $1.date }
+            .map {
+                FinancialReport.ExpenseRow(
+                    date: $0.date, category: $0.category.nameKey.loc,
+                    note: $0.note, amount: $0.amount)
+            }
+
+        let loans: [FinancialReport.LoanRow] = loanStore.loans
+            .filter { $0.createdAt >= start && $0.createdAt <= end }
+            .sorted { $0.createdAt < $1.createdAt }
+            .map {
+                FinancialReport.LoanRow(
+                    date: $0.createdAt, person: $0.person,
+                    direction: $0.direction.labelKey.loc, amount: $0.amount,
+                    due: $0.dueDate, status: $0.status.labelKey.loc)
+            }
+
+        // Purchases (stock received / restocked) from movements in range.
+        let purchases: [FinancialReport.PurchaseRow] = store.movements
+            .filter { $0.reason == .restock && $0.change > 0 && $0.date >= start && $0.date <= end }
+            .sorted { $0.date < $1.date }
+            .map { m in
+                let product = store.items.first { $0.id == m.itemID }
+                    ?? store.items.first { $0.sku == m.sku }
+                let unit = product?.unit.labelKey.loc ?? ""
+                return FinancialReport.PurchaseRow(
+                    date: m.date, name: m.itemName, qty: abs(m.change),
+                    unitLabel: unit, unitCost: m.unitCost)
+            }
+
+        let report = FinancialReport(business: businessName, start: start, end: end,
+                                     sales: sales, purchases: purchases,
+                                     expenses: expenses, loans: loans)
+        if let url = FinancialReportPDF.make(report) {
+            reportShare = ShareItem(url: url)
+        }
+        buildingReport = false
+        Haptics.success()
+    }
+
+    private var aiScreen: some View {
+        Form {
+            Section {
+                if aiKey.hasKey {
+                    HStack {
+                        Label("ai.keySaved".loc, systemImage: "checkmark.seal.fill")
+                            .foregroundStyle(Color(hex: "10B981"))
+                        Spacer()
+                    }
+                    Button(role: .destructive) {
+                        aiKey.delete()
+                        apiKeyInput = ""
+                    } label: {
+                        Text("ai.removeKey".loc)
+                    }
+                } else {
+                    SecureField("ai.keyPlaceholder".loc, text: $apiKeyInput)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("ai.saveKey".loc) {
+                        aiKey.save(apiKeyInput)
+                        apiKeyInput = ""
+                    }
+                    .disabled(apiKeyInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            } header: {
+                Text("ai.title".loc)
+            } footer: {
+                Text("ai.keyFooter".loc)
+            }
+        }
+        .navigationTitle("ai.title".loc)
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -156,22 +317,22 @@ struct SettingsView: View {
                       allowsMultipleSelection: false) { result in
             handleRestorePick(result)
         }
-        .alert("Restore this backup?", isPresented: $showRestoreConfirm, presenting: restoreSummary) { _ in
-            Button("Replace Everything", role: .destructive) { performRestore() }
-            Button("Cancel", role: .cancel) { pendingRestore = nil }
+        .alert("settings.restoreTitle".loc, isPresented: $showRestoreConfirm, presenting: restoreSummary) { _ in
+            Button("settings.replaceAll".loc, role: .destructive) { performRestore() }
+            Button("common.cancel".loc, role: .cancel) { pendingRestore = nil }
         } message: { summary in
             Text(restoreConfirmMessage(summary))
         }
         .confirmationDialog("Clear all activity history?",
                             isPresented: $showClearConfirm, titleVisibility: .visible) {
-            Button("Clear History", role: .destructive) {
+            Button("settings.clearHistory".loc, role: .destructive) {
                 store.clearHistory()
                 regenerateExports()
                 Haptics.success()
             }
-            Button("Cancel", role: .cancel) { }
+            Button("common.cancel".loc, role: .cancel) { }
         } message: {
-            Text("This removes the movement log. Your products and quantities are not affected.")
+            Text("settings.clearHistoryBody".loc)
         }
     }
 
@@ -423,9 +584,12 @@ struct SettingsView: View {
     /// Step 2: user confirmed — replace all data.
     private func performRestore() {
         guard let url = pendingRestore else { return }
-        if store.restore(from: url) {
+        if let result = store.restore(from: url) {
+            receiptStore.replaceAll(result.receipts)    // bring receipts back
+            expenseStore.replaceAll(result.expenses)    // bring expenses back
+            loanStore.replaceAll(result.loans)          // bring loans back
             regenerateExports()
-            backupURL = store.makeBackupFile()   // refresh the share file too
+            backupURL = store.makeBackupFile(receipts: receiptStore.receipts, expenses: expenseStore.expenses, loans: loanStore.loans)
             restoreMessage = "Restored successfully."
             Haptics.success()
         } else {
@@ -438,8 +602,8 @@ struct SettingsView: View {
         let df = DateFormatter()
         df.dateStyle = .medium; df.timeStyle = .short
         return "This backup from \(df.string(from: s.createdAt)) has \(s.items) products, "
-             + "\(s.movements) movements, and \(s.photos) photos. "
-             + "It will replace everything currently in the app."
+             + "\(s.movements) movements, \(s.photos) photos, \(s.receipts) receipts, "
+             + "\(s.expenses) expenses, and \(s.loans) loans. It will replace everything currently in the app."
     }
     // MARK: Theme swatch
 
@@ -478,4 +642,8 @@ struct SettingsView: View {
         .environment(InventoryStore())
         .environment(ThemeManager())
         .environment(LocalizationManager())
+        .environment(ReceiptStore())
+        .environment(ExpenseStore())
+        .environment(LoanStore())
+        .environment(AIKeyStore())
 }

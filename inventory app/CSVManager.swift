@@ -9,10 +9,10 @@ struct ImportedProduct {
     var name: String
     var sku: String
     var category: ItemCategory
-    var quantity: Int
+    var quantity: Double
     var cost: Double
     var price: Double
-    var threshold: Int
+    var threshold: Double
     var notes: String
     var supplierName: String
     var supplierContact: String
@@ -22,23 +22,23 @@ enum CSVManager {
 
     // MARK: - Export
 
-    static func productsCSV(_ items: [InventoryItem]) -> String {
+    nonisolated static func productsCSV(_ items: [InventoryItem]) -> String {
         var out = "Name,SKU,Category,Quantity,Cost,Price,LowStockThreshold,Notes,Supplier,SupplierContact\n"
         for i in items {
-            let cols = [i.name, i.sku, i.category.rawValue, "\(i.quantity)",
-                        trimmed(i.cost), trimmed(i.price), "\(i.lowStockThreshold)", i.notes,
+            let cols = [i.name, i.sku, i.category.rawValue, trimmed(i.quantity),
+                        trimmed(i.cost), trimmed(i.price), trimmed(i.lowStockThreshold), i.notes,
                         i.supplierName, i.supplierContact]
             out += cols.map(escape).joined(separator: ",") + "\n"
         }
         return out
     }
 
-    static func activityCSV(_ moves: [StockMovement]) -> String {
+    nonisolated static func activityCSV(_ moves: [StockMovement]) -> String {
         let df = ISO8601DateFormatter()
         var out = "Date,Item,SKU,Reason,Change,ResultingQuantity,UnitPrice,UnitCost,Note\n"
         for m in moves {
             let cols = [df.string(from: m.date), m.itemName, m.sku, m.reason.rawValue,
-                        "\(m.change)", "\(m.resultingQuantity)",
+                        trimmed(m.change), trimmed(m.resultingQuantity),
                         trimmed(m.unitPrice), trimmed(m.unitCost), m.note]
             out += cols.map(escape).joined(separator: ",") + "\n"
         }
@@ -91,10 +91,10 @@ enum CSVManager {
                 name: name,
                 sku: value(row, skuI),
                 category: category,
-                quantity: Int(value(row, qtyI)) ?? 0,
+                quantity: Double(value(row, qtyI)) ?? 0,
                 cost: Double(value(row, costI)) ?? 0,
                 price: Double(value(row, priceI)) ?? 0,
-                threshold: Int(value(row, thrI)) ?? 5,
+                threshold: Double(value(row, thrI)) ?? 5,
                 notes: value(row, noteI),
                 supplierName: value(row, supI),
                 supplierContact: value(row, supConI)
@@ -104,11 +104,11 @@ enum CSVManager {
 
     // MARK: - Helpers
 
-    private static func trimmed(_ d: Double) -> String {
+    nonisolated private static func trimmed(_ d: Double) -> String {
         d.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(d))" : "\(d)"
     }
 
-    private static func escape(_ field: String) -> String {
+    nonisolated private static func escape(_ field: String) -> String {
         if field.contains(",") || field.contains("\"") || field.contains("\n") {
             return "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""
         }

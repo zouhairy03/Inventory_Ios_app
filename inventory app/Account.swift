@@ -101,6 +101,24 @@ final class AccountManager {
         isLoggedIn = true
     }
 
+    /// Change the password after verifying the current one.
+    /// Returns an error message, or nil on success.
+    @discardableResult
+    func changePassword(current: String, new: String) -> String? {
+        guard let acct = stored else { return "No account found." }
+        guard hash(current, salt: acct.salt) == acct.hash else {
+            return "Current password is incorrect."
+        }
+        guard new.count >= 4 else { return "New password must be at least 4 characters." }
+        let salt = makeSalt()
+        stored = StoredAccount(name: acct.name,
+                               salt: salt,
+                               hash: hash(new, salt: salt),
+                               createdAt: acct.createdAt)
+        Haptics.success()
+        return nil
+    }
+
     func logOut() {
         isLoggedIn = false
     }
